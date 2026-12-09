@@ -1,0 +1,15 @@
+strategy:
+  name: "SD_Fib_Confluence"
+  timeframe: "H1"                 # MT5 timeframe
+  lookback_bars: 200
+  zone:
+    base_max_candles: 3           # base consolidation window
+    impulse_min_atr_mult: 1.5     # impulsive move threshold
+    fvg_required: true            # require Fair Value Gap
+  fibonacci:
+    swing_lookback: 50
+    entry_zone_low: 0.50          # 50% retracement
+    entry_zone_high: 0.618        # 61.8% retracement
+    extension_tp: 1.618           # take-profit extension
+  confluence:
+    min_score: 60                 # 0–100, below this = no trade
