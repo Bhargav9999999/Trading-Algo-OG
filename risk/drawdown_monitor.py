@@ -3,7 +3,7 @@ import MetaTrader5 as mt5
 
 
 class DrawdownMonitor:
-    def __init__(self, max_drawdown_pct: float = 20.0):
+    def __init__(self, max_drawdown_pct: float = 2.0):    # ← 20 → 5 → 2
         self.max_dd = max_drawdown_pct / 100.0
         self.peak_equity = None
 
@@ -19,3 +19,10 @@ class DrawdownMonitor:
             return False
         dd = (self.peak_equity - info.equity) / self.peak_equity
         return dd >= self.max_dd
+
+    def current_dd_pct(self) -> float:
+        self.update()
+        info = mt5.account_info()
+        if not self.peak_equity:
+            return 0.0
+        return (self.peak_equity - info.equity) / self.peak_equity * 100
