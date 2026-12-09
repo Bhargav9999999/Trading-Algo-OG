@@ -1,0 +1,9 @@
+risk:
+  min_lot: 0.01
+  max_lot: 0.05
+  risk_per_trade_pct: 1.0
+  max_drawdown_pct: 20.0
+  daily_profit_limit: 100.0       # USD
+  risk_reward_ratio: 2.0          # 1:2
+  max_open_trades: 2
+  magic_number: 20261209
