@@ -1,8 +1,4 @@
-"""Three-stage exit: partial profit at 1:1, breakeven SL, trailing stop.
-
-Runs every cycle. Designed to pair with 0.25% risk / 2% drawdown.
-All actions are idempotent — safe to call repeatedly.
-"""
+"""Three-stage exit: partial profit at 1:1, breakeven SL, trailing stop."""
 import MetaTrader5 as mt5
 from utils.logger import get_logger
 
@@ -22,7 +18,6 @@ class ExitManager:
         self.trail = trail
         self.trail_distance_r = trail_distance_r
 
-    # ── Public ──────────────────────────────────────────
     def manage_all(self):
         positions = mt5.positions_get()
         if positions is None:
@@ -35,12 +30,7 @@ class ExitManager:
             except Exception as e:
                 log.error("Exit manager error on #%s: %s", pos.ticket, e)
 
-    # ── Per-position logic ──────────────────────────────
     def _manage_position(self, pos):
-        # Derive initial risk R from original SL vs entry price.
-        # We store the original SL by reading the position's current SL
-        # ONLY when it hasn't been touched yet. After we move SL to BE,
-        # we recover R from TP distance / tp2_rr (since TP2 = 2R by design).
         info = mt5.symbol_info(pos.symbol)
         if info is None:
             return
@@ -50,11 +40,13 @@ class ExitManager:
 
         price = tick.bid if pos.type == mt5.POSITION_TYPE_BUY else tick.ask
         entry = pos.price_open
-        sl    = pos.sl
-        tp    = pos.tp
+        sl = pos.sl
+        tp = pos.tp
 
-        # Recover original R: if SL still at original (below entry for BUY),
-        # R = entry - SL. If SL is at BE or above, use TP2 distance / tp2_rr.
+        if sl == 0.0:
+            log.warning("Position #%s has no SL set — skipping exit mgmt", pos.ticket)
+            return
+
         if pos.type == mt5.POSITION_TYPE_BUY:
             if sl < entry:
                 original_r = entry - sl
@@ -72,16 +64,16 @@ class ExitManager:
                 return
             profit_r = (entry - price) / original_r if original_r > 0 else 0
 
-        # ── Stage 1: TP1 hit → partial close + move SL to BE ──
-        if profit_r >= self.tp1_rr and not self._tp1_already_done(pos, entry):
+        tp1_done = self._tp1_already_done(pos, entry)
+
+        if profit_r >= self.tp1_rr and not tp1_done:
             self._partial_close(pos, self.partial_ratio)
             if self.move_be:
                 self._set_sl(pos, entry)
-            log.info("TP1 hit #%s | closed %.0f%% | SL→BE",
-                     pos.ticket, self.partial_ratio * 100)
+                log.info("TP1 hit #%s | closed %.0f%% | SL→BE",
+                         pos.ticket, self.partial_ratio * 100)
 
-        # ── Stage 2: Trailing after TP1 ─────────────
-        elif self.trail and self._tp1_already_done(pos, entry) and profit_r > self.tp1_rr:
+        elif self.trail and tp1_done and profit_r > self.tp1_rr:
             if pos.type == mt5.POSITION_TYPE_BUY:
                 new_sl = price - self.trail_distance_r * original_r
                 if new_sl > sl and new_sl < price:
@@ -93,9 +85,7 @@ class ExitManager:
                     self._set_sl(pos, new_sl)
                     log.info("Trail #%s | SL→%.5f", pos.ticket, new_sl)
 
-    # ── Helpers ─────────────────────────────────────────
     def _tp1_already_done(self, pos, entry) -> bool:
-        """TP1 is 'done' if SL has been moved to breakeven or beyond."""
         if pos.type == mt5.POSITION_TYPE_BUY:
             return pos.sl >= entry * 0.9999
         return pos.sl <= entry * 1.0001
@@ -103,10 +93,16 @@ class ExitManager:
     def _partial_close(self, pos, ratio: float):
         info = mt5.symbol_info(pos.symbol)
         step = info.volume_step
-        close_vol = round((pos.volume * ratio) / step) * step
-        close_vol = max(info.volume_min, min(pos.volume - info.volume_min, close_vol))
-        if close_vol <= 0:
+        target = round((pos.volume * ratio) / step) * step
+
+        # If remainder would drop below min volume, skip partial (avoid closing full)
+        if pos.volume - target < info.volume_min:
             return
+
+        close_vol = max(info.volume_min, min(pos.volume - info.volume_min, target))
+        if close_vol < info.volume_min:
+            return
+
         tick = mt5.symbol_info_tick(pos.symbol)
         price = tick.bid if pos.type == mt5.POSITION_TYPE_BUY else tick.ask
         req = {
@@ -128,8 +124,7 @@ class ExitManager:
 
     def _set_sl(self, pos, new_sl: float):
         info = mt5.symbol_info(pos.symbol)
-        digits = info.digits
-        new_sl = round(new_sl, digits)
+        new_sl = round(new_sl, info.digits)
         req = {
             "action": mt5.TRADE_ACTION_SLTP,
             "symbol": pos.symbol,
